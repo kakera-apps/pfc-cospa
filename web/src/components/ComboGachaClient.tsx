@@ -26,42 +26,60 @@ interface ComboResult {
 function pickOptimalCombo(
   pool: FoodItem[],
   budget: number,
-  targetProtein: number
+  targetProtein: number,
+  deterministic = false
 ): ComboResult | null {
   const candidates = pool.filter((f) => !f.isBenchmark && f.price <= budget);
   if (candidates.length === 0) return null;
 
-  // ランダム性を少し入れつつ予算内でタンパク質を最大化する組み合わせを探索
   let bestItems: FoodItem[] = [];
   let bestScore = -1;
 
-  for (let trial = 0; trial < 120; trial++) {
-    const shuffled = [...candidates].sort(() => Math.random() - 0.5);
-    const chosen: FoodItem[] = [];
+  if (deterministic) {
+    // 初回SSR/Hydration一致のため、コスパ順で決定論的に組み合わせを作成
+    const sorted = [...candidates].sort(
+      (a, b) => a.yenPerProtein - b.yenPerProtein
+    );
     let spent = 0;
     let protein = 0;
-
-    for (const item of shuffled) {
-      if (chosen.length >= 4) break;
+    for (const item of sorted) {
+      if (bestItems.length >= 4) break;
       if (spent + item.price <= budget) {
-        chosen.push(item);
+        bestItems.push(item);
         spent += item.price;
         protein += item.protein;
-        if (protein >= targetProtein && chosen.length >= 2) break;
+        if (protein >= targetProtein && bestItems.length >= 2) break;
       }
     }
+  } else {
+    // ガチャ実行時はランダム性を入れつつ予算内でタンパク質を最大化
+    for (let trial = 0; trial < 120; trial++) {
+      const shuffled = [...candidates].sort(() => Math.random() - 0.5);
+      const chosen: FoodItem[] = [];
+      let spent = 0;
+      let protein = 0;
 
-    if (chosen.length === 0) continue;
+      for (const item of shuffled) {
+        if (chosen.length >= 4) break;
+        if (spent + item.price <= budget) {
+          chosen.push(item);
+          spent += item.price;
+          protein += item.protein;
+          if (protein >= targetProtein && chosen.length >= 2) break;
+        }
+      }
 
-    // 目標タンパク質達成ボーナス＋コスパ評価
-    const reached = protein >= targetProtein ? 1000 : 0;
-    const proteinDiffPenalty = Math.abs(protein - targetProtein) * 2;
-    const cospaScore = (protein / Math.max(spent, 1)) * 500;
-    const score = reached + cospaScore - proteinDiffPenalty;
+      if (chosen.length === 0) continue;
 
-    if (score > bestScore) {
-      bestScore = score;
-      bestItems = chosen;
+      const reached = protein >= targetProtein ? 1000 : 0;
+      const proteinDiffPenalty = Math.abs(protein - targetProtein) * 2;
+      const cospaScore = (protein / Math.max(spent, 1)) * 500;
+      const score = reached + cospaScore - proteinDiffPenalty;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestItems = chosen;
+      }
     }
   }
 
@@ -109,7 +127,8 @@ export function ComboGachaClient({ foods }: ComboGachaClientProps) {
     pickOptimalCombo(
       foods.filter((f) => f.store === "seven-eleven"),
       600,
-      35
+      35,
+      true
     )
   );
   const [copied, setCopied] = useState(false);
